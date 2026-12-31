@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>العود الهوائي</title>
+<style>
+body{margin:0;background:#2a1810;color:#f3dfc0;font-family:Tahoma,sans-serif;text-align:center;padding:12px}
+canvas{width:100%;max-width:960px;border:6px solid #8a5a2b;border-radius:16px;background:#000}
+button{font:inherit;font-size:1.2rem;padding:10px 28px;background:#e0b15a;border:0;border-radius:8px;cursor:pointer}
+</style>
+<h1>العود الهوائي</h1>
+<p id="msg">اضغط ابدأ، واسمح للكاميرا، وحرّك سبّابتك فوق الأوتار.</p>
+<button id="go">ابدأ</button><br><br>
+<canvas id="c" width="960" height="720"></canvas>
+<video id="v" playsinline muted hidden></video>
+<script type="module">
+const $=id=>document.getElementById(id), c=$('c'), g=c.getContext('2d'), v=$('v');
+// مقام حجاز على الري
+const S=[['ري',146.83],['مي♭',155.56],['فا♯',185],['صول',196],['لا',220],['سي♭',233.08],['دو',261.63],['ري',293.66]]
+  .map(([n,f],i)=>({n,f,y:0.2+i*0.095,hit:0}));
+let ac, hands, prev=[], last=-1;
+
+// صوت وتر منقور (Karplus-Strong)
+function pluck(f,vol){
+  const sr=ac.sampleRate, N=Math.round(sr/f), buf=ac.createBuffer(1,sr*2,sr), d=buf.getChannelData(0);
+  for(let i=0;i<d.length;i++)
+    d[i]= i<N ? Math.random()*2-1 : 0.498*(d[i-N]+d[i-N+1]);
+  const s=ac.createBufferSource(), a=ac.createGain(), lp=ac.createBiquadFilter();
+  s.buffer=buf; a.gain.value=vol; lp.frequency.value=2500;
+  s.connect(lp).connect(a).connect(ac.destination); s.start();
+}
+
+function frame(){
+  const W=c.width,H=c.height;
+  g.save(); g.translate(W,0); g.scale(-1,1); g.drawImage(v,0,0,W,H); g.restore();
+  let tips=[];
+  if(v.currentTime!==last){
+    last=v.currentTime;
+    tips=hands.detectForVideo(v,performance.now()).landmarks.map(h=>({x:1-h[8].x,y:h[8].y}));
+    for(const t of tips){
+      // أقرب موضع سابق = نفس الإيد
+      const p=prev.sort((a,b)=>Math.hypot(a.x-t.x,a.y-t.y)-Math.hypot(b.x-t.x,b.y-t.y))[0];
+      if(!p || Math.hypot(p.x-t.x,p.y-t.y)>0.35) continue;
+      for(const s of S) if((p.y-s.y)*(t.y-s.y)<0 && t.x>0.1 && t.x<0.9){
+        s.hit=1; pluck(s.f,Math.min(1,0.3+Math.abs(t.y-p.y)*8));
+      }
+    }
+    prev=tips; c.tips=tips;
+  }
+  g.font='24px Tahoma'; g.textAlign='center';
+  for(const s of S){
+    const y=s.y*H, wave=Math.sin(performance.now()/15)*12*s.hit;
+    g.strokeStyle=s.hit>0.1?'#fff2b0':'#e0b15a'; g.lineWidth=3;
+    g.beginPath(); g.moveTo(W*0.1,y); g.quadraticCurveTo(W/2,y+wave,W*0.9,y); g.stroke();
+    g.fillStyle='#fff'; g.fillText(s.n,W*0.95,y+8);
+    s.hit*=0.92;
+  }
+  g.fillStyle='#ff4d4d';
+  for(const t of c.tips||[]){ g.beginPath(); g.arc(t.x*W,t.y*H,12,0,7); g.fill(); }
+  requestAnimationFrame(frame);
+}
+
+$('go').onclick=async()=>{
+  $('go').disabled=true; $('msg').textContent='جارٍ التحميل…';
+  try{
+    ac=new AudioContext();
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {HandLandmarker,FilesetResolver}=await import(base+'/vision_bundle.mjs');
+    hands=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO', numHands:2});
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:960,height:720}});
+    await v.play();
+    c.width=v.videoWidth; c.height=v.videoHeight;
+    $('msg').textContent='يلا اعزف! مرّر سبّابتك على الأوتار من فوق لتحت.';
+    $('go').hidden=true; frame();
+  }catch(e){
+    $('msg').textContent='ما اشتغل: تأكد من الإنترنت وإذن الكاميرا. ('+e.message+')';
+    $('go').disabled=false;
+  }
+};
+</script>
+</html>
